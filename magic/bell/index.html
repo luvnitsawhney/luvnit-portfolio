@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="theme-color" content="#E2DCD1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Bell">
+<title>Bell</title>
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preload" as="image" href="bell.webp">
+<style>
+  @view-transition { navigation: auto; }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none;
+    background: #E2DCD1;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    touch-action: none;
+  }
+  #wall {
+    position: absolute; inset: 0; overflow: hidden; view-transition-name: wall;
+    background: #E2DCD1;
+  }
+  .layer { position: absolute; left: 0; top: 0; will-change: transform; }
+  .layer, .layer * { pointer-events: none; }
+
+  .cord {
+    width: 3px; margin-left: -1.5px; transform-origin: 50% 0;
+    background: repeating-linear-gradient(155deg, #8A6E49 0 2px, #57432A 2px 3.4px);
+    border-radius: 2px;
+  }
+  #shadow { opacity: .45; }
+  #shadowCord { background: #3E2A12; opacity: .22; filter: blur(3px); width: 4px; }
+
+  #body img { display: block; width: 100%; height: 100%; }
+  #sheen {
+    position: absolute; inset: 0; mix-blend-mode: soft-light;
+    -webkit-mask: url(bell.webp) center / 100% 100% no-repeat;
+            mask: url(bell.webp) center / 100% 100% no-repeat;
+    overflow: hidden;
+  }
+  #sheen i {
+    position: absolute; inset: 0 -60%; will-change: transform;
+    background: linear-gradient(90deg, rgba(0,0,0,.55) 22%, rgba(255,255,255,.75) 42%, rgba(255,255,255,0) 54%, rgba(0,0,0,.5) 78%);
+  }
+  #clapper i {
+    position: absolute; left: 0; top: 0; border-radius: 50%;
+    background:
+      linear-gradient(180deg, rgba(20,10,0,.85) 30%, rgba(20,10,0,0) 78%),
+      radial-gradient(circle at 38% 70%, #E9CE7C, #A57A2A 48%, #4A310B 100%);
+  }
+  #hook, #hookBack { overflow: visible; }
+
+  #bell {
+    position: absolute; left: 0; top: 0; will-change: transform;
+    background: none; border: 0; cursor: pointer; touch-action: none; border-radius: 40% 40% 24% 24%;
+    -webkit-user-select: none; user-select: none;
+  }
+  #bell:focus { outline: none; }
+  #bell:focus-visible { outline: 2px solid #121212; }
+
+  #back {
+    position: absolute; left: max(6px, env(safe-area-inset-left)); top: max(6px, env(safe-area-inset-top));
+    width: 48px; height: 48px; display: grid; place-items: center; color: #121212; opacity: .4;
+  }
+  #back:focus-visible { outline: 2px solid #121212; border-radius: 12px; opacity: 1; }
+  #note {
+    position: absolute; left: 24px; right: 24px; bottom: max(28px, env(safe-area-inset-bottom));
+    text-align: center; color: #121212; font: 500 14px/1.5 ui-monospace, Menlo, monospace;
+  }
+</style>
+</head>
+<body>
+<main id="wall">
+  <div id="shadowCord" class="layer cord"></div>
+  <img id="shadow" class="layer" src="shadow.webp" alt="">
+  <svg id="hookBack" class="layer" width="1" height="1" aria-hidden="true"></svg>
+  <div id="cord" class="layer cord"></div>
+  <div id="clapper" class="layer"><i></i></div>
+  <div id="body" class="layer">
+    <img src="bell.webp" alt="" draggable="false">
+    <div id="sheen"><i></i></div>
+  </div>
+  <svg id="hook" class="layer" width="1" height="1" aria-hidden="true"></svg>
+  <button id="bell" aria-label="Bell"></button>
+  <a id="back" href="../" aria-label="Back">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+  </a>
+  <p id="note" role="status"></p>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+
+  /* ── The recording ─────────────────────────────────────────────
+     Measured from bell.wav: when the clapper hits, and how hard
+     (peak level of each hit, loudest = 1). If the file changes,
+     these have to be measured again. */
+  const STRIKES = [
+    { t: 0.010, hit: 0.37 },
+    { t: 0.145, hit: 1.00 },
+    { t: 0.243, hit: 0.30 },
+    { t: 0.353, hit: 0.40 },
+  ];
+
+  /* ── Real-world sizes, in metres ──────────────────────────────── */
+  const G = 9.81, H = 0.13;          // bell height, ring included
+  const L = 0.19;                    // cord, ceiling to ring
+  const D = 0.078, K2 = 0.042 ** 2;  // ring to centre of mass; gyration²
+  const RIM = 0.115;                 // ring to where the clapper hits
+  const IMG = { w: 259, h: 409, ringY: 15, pivotY: 150, ballY: 409, shadowPad: 40 };
+  const WALL = 21 * Math.PI / 180;   // clapper angle when it touches the rim
+
+  const PUSH = 0.10;                // impulse of the finger
+  const DRAG = 0.11;                 // air: tames repeated taps, barely touches a small swing
+  const KNOCK = 0.10;                // impulse of the loudest clapper hit
+
+  /* a = cord angle, b = bell angle, c = clapper angle relative to the bell */
+  const s = { a: 0, b: 0, va: 0, vb: 0, c: 0, vc: 0 };
+  let ring = null;                   // the ring currently being played
+  let clock = 0;
+
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Horizontal impulse J, applied r metres below the ring.
+  function impulse(J, r) {
+    const m12 = L * D * Math.cos(s.a - s.b), m11 = L * L, m22 = D * D + K2;
+    const det = m11 * m22 - m12 * m12, f1 = J * L, f2 = J * r;
+    s.va += (m22 * f1 - m12 * f2) / det;
+    s.vb += (m11 * f2 - m12 * f1) / det;
+  }
+
+  function step(h, heard) {
+    if (ring) {
+      while (ring.next < STRIKES.length && heard >= STRIKES[ring.next].t) {
+        const k = STRIKES[ring.next], side = ring.side * (ring.next % 2 ? -1 : 1);
+        impulse(side * k.hit * KNOCK * ring.ease, RIM);
+        s.c = side * WALL; s.vc = -side * 1.2;
+        ring.from = s.c; ring.fromT = k.t; ring.next++;
+        if (window.__log) window.__log.push({ n: ring.next, want: k.t, at: heard, side });
+      }
+    }
+    clock += h;
+    const sn = Math.sin(s.a - s.b), cs = Math.cos(s.a - s.b);
+    const m11 = L * L, m12 = L * D * cs, m22 = D * D + K2, det = m11 * m22 - m12 * m12;
+    const air = calm ? 0 : 0.0035 * (Math.sin(clock * 0.9) + Math.sin(clock * 1.43 + 1));
+    const joint = 0.0024 * (s.vb - s.va);
+    const f1 = -G * L * Math.sin(s.a) - L * D * sn * s.vb ** 2 - (0.016 + DRAG * Math.abs(s.va)) * s.va + joint + air * L * G;
+    const f2 = -G * D * Math.sin(s.b) + L * D * sn * s.va ** 2 - joint - 0.004 * s.vb;
+    const aa = (m22 * f1 - m12 * f2) / det, ab = (m11 * f2 - m12 * f1) / det;
+    s.va += aa * h; s.vb += ab * h; s.a += s.va * h; s.b += s.vb * h;
+
+    if (ring && ring.next < STRIKES.length) {
+      // Between hits the clapper crosses the bell so it lands exactly on the next one.
+      const k = STRIKES[ring.next], to = ring.side * (ring.next % 2 ? -1 : 1) * WALL;
+      const p = Math.min(1, Math.max(0, (heard - ring.fromT) / (k.t - ring.fromT)));
+      s.c = ring.from + (to - ring.from) * p;
+    } else {
+      // Then it hangs free. It never reaches the rim again, because the recording doesn't either.
+      const lc = 0.08;
+      s.vc += (-G / lc * Math.sin(s.c + s.b) - 5 * s.vc) * h;
+      s.c += s.vc * h;
+      const lim = WALL * 0.86;
+      if (Math.abs(s.c) > lim && s.c * s.vc > 0) s.vc = 0;
+    }
+  }
+
+  /* ── Sound ────────────────────────────────────────────────────── */
+  const note = $('note');
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}  // ring even when the iPhone is on silent
+  const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+  const out = ctx.createDynamicsCompressor();                  // catches the peaks when rings overlap
+  out.threshold.value = -3; out.knee.value = 0; out.ratio.value = 20; out.attack.value = 0.001; out.release.value = 0.12;
+  out.connect(ctx.destination);
+  let buffer = null, voice = null;
+  const loaded = fetch('bell.wav')
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    .then(b => new Promise((ok, no) => ctx.decodeAudioData(b, ok, no)))
+    .then(b => { buffer = b; });
+  loaded.catch(() => { note.textContent = 'The sound didn’t load. Check your connection and reload.'; });
+
+  function strike(dir) {
+    if (!buffer) return;
+    const now = ctx.currentTime;
+    if (voice) voice.gain.gain.setTargetAtTime(0, now, 0.35);   // the old ring gives way to the new one
+    const src = ctx.createBufferSource(), gain = ctx.createGain();
+    src.buffer = buffer; src.connect(gain).connect(out); src.start(now);
+    src.onended = () => gain.disconnect();
+    voice = { gain };
+
+    // The bell moves away from the finger, so its near wall meets the clapper first.
+    // If the clapper is already well over to one side, it hits that side.
+    const side = Math.abs(s.c) > WALL * 0.35 ? Math.sign(s.c) : -dir;
+    // A bell that is already swinging gets a gentler knock, so quick taps can't throw it off the screen.
+    const swing = Math.hypot(L * s.a + RIM * s.b, (L * s.va + RIM * s.vb) / 7);
+    const ease = Math.max(0.12, 1 - (swing / 0.026) ** 1.5);
+    ring = { start: now, side, ease, next: 0, from: s.c, fromT: 0 };
+    impulse(dir * PUSH * ease, 0.08);
+  }
+
+  // Position in the recording that is coming out of the speaker right now.
+  const heardAt = () => ring ? ctx.currentTime - ring.start - (ctx.outputLatency || 0) : 0;
+
+  /* ── Touch ────────────────────────────────────────────────────── */
+  const bell = $('bell');
+  let waiting = null, handled = false;
+  const dirFrom = e => {
+    const r = bell.getBoundingClientRect();
+    return e.clientX < r.left + r.width / 2 ? 1 : -1;
+  };
+  bell.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button) return;
+    const dir = dirFrom(e);
+    handled = true;
+    if (ctx.state === 'running' && buffer) { waiting = null; strike(dir); }
+    else waiting = dir;              // phones only allow sound to start when the finger lifts
+  });
+  async function release() {
+    if (waiting === null) return;
+    const dir = waiting; waiting = null;
+    try { await Promise.all([ctx.resume(), loaded]); strike(dir); } catch {}
+  }
+  // A tap anywhere, even on the empty wall, readies the sound so the next ring is instant.
+  for (const ev of ['pointerup', 'click'])
+    document.addEventListener(ev, () => { if (ctx.state !== 'running') ctx.resume().catch(() => {}); }, true);
+  bell.addEventListener('pointerup', release);
+  bell.addEventListener('pointercancel', () => { waiting = null; });
+  bell.addEventListener('click', () => {
+    if (!handled) waiting = Math.random() < 0.5 ? 1 : -1;       // keyboard
+    handled = false;
+    release(); stayAwake();
+  });
+  for (const ev of ['contextmenu', 'dragstart', 'selectstart', 'gesturestart', 'dblclick'])
+    document.addEventListener(ev, e => e.preventDefault());
+
+  /* ── Keep the screen on ───────────────────────────────────────── */
+  let lock = null;
+  async function stayAwake() {
+    if (lock && !lock.released) return;
+    try { lock = await navigator.wakeLock.request('screen'); } catch {}
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && lock) stayAwake(); });
+
+  /* ── Drawing ──────────────────────────────────────────────────── */
+  let W, ppm, scale, ox, oy;         // pixels per metre, per image pixel, ceiling point
+  const parts = { cord: $('cord'), sc: $('shadowCord'), body: $('body'), sh: $('shadow'),
+                  cl: $('clapper'), ball: $('clapper').firstElementChild, hk: $('hook'), hb: $('hookBack'),
+                  sheen: $('sheen').firstElementChild };
+  const R = 13;                      // clapper radius, image pixels
+  function layout() {
+    W = innerWidth; const V = innerHeight;
+    const bh = Math.min(V * 0.47, W * 0.56 * IMG.h / IMG.w, 520), bw = bh * IMG.w / IMG.h;
+    scale = bh / IMG.h; ppm = bh / H;
+    ox = W / 2;
+    const ringY = Math.max(V * 0.29, 90);
+    oy = ringY - L * ppm;                                       // the ceiling is above the screen
+    const top = `${-IMG.ringY * scale}px`, left = `${-bw / 2}px`, org = `50% ${IMG.ringY * scale}px`;
+    Object.assign(parts.body.style, { width: bw + 'px', height: bh + 'px', marginTop: top, marginLeft: left, transformOrigin: org });
+    const p = IMG.shadowPad * scale;
+    Object.assign(parts.sh.style, { width: bw + 2 * p + 'px', height: bh + 2 * p + 'px',
+      marginTop: -IMG.ringY * scale - p + 'px', marginLeft: -bw / 2 - p + 'px', transformOrigin: `50% ${IMG.ringY * scale + p}px` });
+    const pad = 22;
+    Object.assign(bell.style, { width: bw + 2 * pad + 'px', height: bh + 2 * pad + 'px',
+      marginTop: -IMG.ringY * scale - pad + 'px', marginLeft: -bw / 2 - pad + 'px', transformOrigin: `50% ${IMG.ringY * scale + pad}px` });
+    const r = R * scale;
+    Object.assign(parts.ball.style, { width: 2 * r + 'px', height: 2 * r + 'px', marginLeft: -r + 'px', marginTop: -r + 'px' });
+    const knot = 26 * scale * 1.1;
+    parts.cord.style.height = L * ppm - knot + 2 + 'px';
+    parts.sc.style.height = L * ppm + 'px';
+    // The cord passes through the ring: one strand behind it, one in front, tied above.
+    const strand = x => `<path d="M0 ${-knot} C ${x} ${-knot * .6} ${x} ${-knot * .2} 0 1" fill="none" stroke="#4A3820" stroke-width="3.6" stroke-linecap="round"/><path d="M0 ${-knot} C ${x} ${-knot * .6} ${x} ${-knot * .2} 0 1" fill="none" stroke="#80653F" stroke-width="2.4" stroke-linecap="round"/>`;
+    parts.hb.innerHTML = strand(-7);
+    parts.hk.innerHTML = strand(7) + `<ellipse cx="0" cy="${-knot}" rx="4.2" ry="5" fill="#80653F" stroke="#4A3820" stroke-width=".8"/><path d="M-3.4 ${-knot - 1.5} L3.4 ${-knot + 1.5}" stroke="#4A3820" stroke-width="1"/>`;
+  }
+  addEventListener('resize', layout);
+
+  function draw() {
+    const x = ox + L * ppm * Math.sin(s.a), y = oy + L * ppm * Math.cos(s.a);
+    const at = (px, py, ang) => `translate3d(${px.toFixed(2)}px,${py.toFixed(2)}px,0) rotate(${(-ang).toFixed(5)}rad)`;
+    const lift = 26 * scale + 6;
+    parts.cord.style.transform = at(ox, oy, s.a);
+    parts.sc.style.transform = at(ox + lift, oy + lift, s.a);
+    parts.hk.style.transform = parts.hb.style.transform = at(x, y, s.a);
+    parts.body.style.transform = bell.style.transform = at(x, y, s.b);
+    parts.sh.style.transform = at(x + lift, y + lift * 1.2, s.b);
+    const up = (IMG.pivotY - IMG.ringY) * scale, arm = (IMG.ballY - IMG.pivotY) * scale, ca = s.b + s.c;
+    parts.cl.style.transform = at(x + up * Math.sin(s.b) + arm * Math.sin(ca), y + up * Math.cos(s.b) + arm * Math.cos(ca), ca);
+    parts.sheen.style.transform = `translate3d(${(Math.max(-1, Math.min(1, s.b * 3.2)) * 18).toFixed(2)}%,0,0)`;
+  }
+
+  let last = performance.now(), left = 0;
+  const STEP = 1 / 600;
+  function advance(dt) {
+    const heard = heardAt(), n = Math.round((left + dt) / STEP);
+    left += dt - n * STEP;
+    for (let i = 1; i <= n; i++) step(STEP, heard - (n - i) * STEP);
+  }
+  function frame(now) {
+    advance(Math.min(0.5, (now - last) / 1000)); last = now;
+    draw(); requestAnimationFrame(frame);
+  }
+  layout(); draw(); requestAnimationFrame(frame);
+
+  if (location.hash === '#debug') Object.assign(window, { __log: [], __bell: { s, step, strike, draw, ctx, out, STRIKES, STEP, heardAt, setRing: r => ring = r } });
+})();
+</script>
+</body>
+</html>
