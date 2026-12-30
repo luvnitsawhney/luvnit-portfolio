@@ -66,13 +66,10 @@
   .pre { font-size: .9rem; color: var(--soft); }
   .body { min-width: 0; }
 
-  /* Message, search, notes */
+  /* Message, notes */
   .page { flex: 1; overflow-y: auto; padding: 0 16px 32px; }
   #message h2 { font-size: 1.35rem; margin: 8px 0 4px; }
   #message p { margin-top: 16px; color: var(--soft); }
-  #search .page { padding-top: 18vh; }
-  #search .field { height: 52px; border-radius: 26px; padding: 0 22px; font-size: 18px; }
-  #found { margin-top: 12vh; text-align: center; font-size: clamp(2rem, 12vw, 4rem); font-weight: 700; overflow-wrap: anywhere; }
   #notes h2 { font-size: 1.1rem; margin: 28px 0 8px; }
   #notes p, #notes li, #notes td { color: #D0D0CC; }
   #notes ol, #notes ul { padding-left: 22px; }
@@ -118,14 +115,6 @@
   <div class="wrap page"><h2></h2><span></span><p></p></div>
 </main>
 
-<main id="search" class="screen">
-  <div class="wrap top"><button class="text" data-back>Back</button></div>
-  <form class="wrap page">
-    <input id="query" class="field" type="text" placeholder="Search images" aria-label="Search images" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-    <p id="found"></p>
-  </form>
-</main>
-
 <main id="notes" class="screen">
   <div class="wrap top"><button class="text" id="done">Done</button><h1>Notes</h1></div>
   <div class="wrap page">
@@ -144,12 +133,12 @@
 
     <h2>2. Read the top email</h2>
     <ul>
-      <li><b>“Did you get my last letter?”</b> Ask for a name that starts with the last letter. Type that name in the search box.</li>
+      <li><b>“Did you get my last letter?”</b> Ask for a name that starts with the last letter. Type that name in the search box. Or gamble: the email below it has the best guess and how sure it is.</li>
       <li><b>Anything else</b> has the word in it, like “About the projector”. The two below it are the next best guesses.</li>
     </ul>
 
     <h2>3. Reveal</h2>
-    <p>Say it, or tap the email and press any keys: the word types itself, ready to search for pictures. Lock clears everything.</p>
+    <p>Say it, or tap the email to open pictures of it. Lock clears everything.</p>
   </div>
 </main>
 
@@ -212,7 +201,7 @@
   /* ── Inbox ─────────────────────────────────────────────────── */
   const PEOPLE = ['Hannah Cole', 'Amir Patel', 'Laura Bennett'];
   const QUIET = [['Newsletter', 'Your weekly digest', 'The stories people read most'], ['Delivery', 'Your parcel has arrived', 'It was left in a safe place'], ['Library', 'Books due soon', 'You can renew online'], ['Receipts', 'Thanks for your order', 'Your receipt is inside'], ['Tom Ellis', 'Lunch next week', 'Are you around on Thursday?'], ['Calendar', 'Nothing due today', 'Your week at a glance']];
-  const NOTE = ['Let me know what you think', 'Can we talk about it later?', 'No rush, whenever you are free'];
+  const NOTE = ['', 'Can we talk about it later?', 'No rush, whenever you are free'];
   // The word sits in an ordinary subject line, worded to suit what it is.
   const SUBJECT = {
     thing: ['About the *', 'Re: the *', 'Is the * yours?'],
@@ -258,16 +247,18 @@
     show('message');
   }
 
-  // Either ask for the last letter, or show the three likeliest words.
+  // The raw score runs low: in testing, words shown at 35% were right about half the time.
+  const sure = p => `I’m about ${Math.max(1, Math.min(95, Math.round(p * 140)))}% sure`;
+
+  // Either ask for the last letter, with the best guess below it, or show the three likeliest words.
   function paint() {
     const list = Engine.rank(bank, clue);
-    const rows = [];
-    if (!clue.last && list[0].p < Engine.READY) {
-      rows.push(row(0, PEOPLE[0], 'Did you get my last letter?', 'I posted it a while ago', true, () => $('filter').focus()));
-    } else {
-      list.slice(0, 3).forEach(({ word, e }, i) =>
-        rows.push(row(i, PEOPLE[i], subject(e, i), NOTE[i], i === 0, () => choose(word))));
-    }
+    const ask = !clue.last && list[0].p < Engine.READY;
+    const rows = ask ? [row(0, PEOPLE[0], 'Did you get my last letter?', 'I posted it a while ago', true, () => $('filter').focus())] : [];
+    list.slice(0, ask ? 1 : 3).forEach(({ word, e, p }, i) => {
+      const n = rows.length, who = PEOPLE[n], title = subject(e, i), preview = i ? NOTE[i] : sure(p);
+      rows.push(row(n, who, title, preview, !n, () => look(word, title, preview, who)));
+    });
     QUIET.forEach(([who, title, preview]) => rows.push(row(rows.length, who, title, preview, false, () => open(who, title, preview))));
     $('rows').replaceChildren(...rows);
   }
@@ -281,25 +272,16 @@
   $('lock').addEventListener('click', () => { clue = null; $('rows').replaceChildren(); show('pass'); });
   document.querySelectorAll('[data-back]').forEach(b => b.addEventListener('click', () => show('mail')));
 
-  /* ── Search: any key types the next letter of the chosen word ── */
-  let chosen = '', typed = 0;
-  function choose(word) {
-    chosen = word; typed = 0;
-    $('query').value = ''; $('found').textContent = '';
-    show('search'); $('query').focus();
+  /* ── Pictures of the word ──────────────────────────────────── */
+  function look(word, title, preview, who) {
+    if (!navigator.onLine) { open(who, title, preview); return; }
+    const url = 'www.google.com/search?udm=2&q=' + encodeURIComponent(word);
+    if (!navigator.standalone) { location.href = 'https://' + url; return; }
+    // From the Home Screen an ordinary link stays inside this app, so ask for
+    // Safari by name. If iOS does not answer, open the page here instead.
+    location.href = 'x-safari-https://' + url;
+    setTimeout(() => { if (!document.hidden && document.hasFocus()) location.href = 'https://' + url; }, 1500);
   }
-  $('query').addEventListener('input', e => {
-    // A swiped or suggested word arrives as several letters at once.
-    const step = (e.inputType || '').startsWith('delete') ? -1 : Math.max(1, (e.data || '').length);
-    typed = Math.max(0, Math.min(chosen.length, typed + step));
-    $('query').value = chosen.slice(0, typed);
-  });
-  $('search').querySelector('form').addEventListener('submit', e => {
-    e.preventDefault();
-    $('query').value = chosen; typed = chosen.length; $('query').blur();
-    if (navigator.onLine) location.href = 'https://www.google.com/search?udm=2&q=' + encodeURIComponent(chosen);
-    else $('found').textContent = chosen;
-  });
 
   /* ── Notes ─────────────────────────────────────────────────── */
   function check() {
